@@ -32,18 +32,23 @@ The game's markup and module are parked as inert text, so the menu pays for no g
 context. The HUD and the menu never share a document, so their overlapping ids and
 class names cannot collide. The landing page itself is the real site, whole and live.
 
-`stickfrag.svg` is the same file in an image wrapper. An SVG opened directly is an XML
+`stickfrag.svg` is a launcher for the same file. An SVG opened directly is an XML
 document, so the game cannot run inside it: `document.body` is null and
 `createElement("canvas")` returns an `SVGElement` with no `getContext`. The wrapper
-carries the untouched payload and launches it:
+does **not** embed the game — it acquires `stickfrag.html` at runtime, stores it, and
+launches it:
 
-- On load, the payload is written to **IndexedDB** (`stickfrag` / `files` /
-  `stickfrag.html`) together with a boot script. The launcher waits for that write
-  before offering the game.
+- Over http(s) the launcher **fetches the sibling** `stickfrag.html` (or the URL named
+  by `?src=`) with a progress readout. From `file://` a sibling cannot be fetched, so it
+  **asks for the file once** through a file input; that pick is stored and later opens
+  skip it.
+- The fetched text is written to **IndexedDB** (`stickfrag` / `files` /
+  `stickfrag.html`) as a Blob together with a boot script. The launcher waits for that
+  write before offering the game; if storage is unavailable the text stays in memory.
 - A click opens an `about:blank` tab. A tiny bootstrap reads the stored file from
   IndexedDB and becomes it. If the tab cannot use storage (private mode, some `file://`
   origins), it asks the launcher for the file and the launcher writes it directly.
-- From `file://`, a double-click starts an inline blob frame instead of a tab. This is
+- From `file://`, an inline blob frame starts instead of a tab. This is
   the pointer-lock path: Chromium refuses pointer lock in `about:srcdoc` but allows it
   in a blob frame from disk. If the inline frame fails, a click falls back to the tab.
   Linux Chromium is one host that refuses this blob-in-SVG frame; the tab fallback is
@@ -60,8 +65,9 @@ wrapper installs a memory-backed `Storage` before the payload's scripts run; the
 covers writes as well as reads. The query string cannot ride on a blob URL (appending
 one makes it invalid), so it is injected into the payload's `<head>` as
 `__SF_PARENT_QUERY`; the shell merges it into the boot parameters and uses it to start
-the requested match. `?peer=join&room=…` invite links work in both paths. The launcher
-keeps the payload so HOME can rewrite the document. An `<img>` or CSS background never
+the requested match. `?peer=join&room=…` invite links work in both paths. Because the
+launcher keeps the acquired text (in memory and in the vault) it can rewrite the
+document for HOME. An `<img>` or CSS background never
 runs SVG scripts, so open the file directly (or through `<object>`/`<iframe>`).
 
 ### Pointer lock and the fallback
@@ -78,38 +84,35 @@ over and the banner goes away. The resume panel no longer traps the player.
 
 The home screen is the real landing page, **whole**: the top bar, the hero, the squad
 ribbon, the weekly row, the thank-you card, the updates, the `#play` section and the
-footer. Its own flow is intact: nickname, PLAY, then the mode list (TDM, free-for-all,
-gun game, capture the flag, pumpkin bomb), TRAINING, QUICK JOIN and CREATE A ROOM.
-Those steps and their stylesheets are the site's own.
+footer. Its own flow is intact up to PLAY; PLAY then opens the single file's own
+**play sheet**, not the dead site picker.
 
-The page **scrolls**, exactly as it does live. An earlier build forced it to one
-viewport with `overflow: hidden`, which on a small screen clipped the menu — the mode
-list and QUICK JOIN were unreachable — and read as a completely broken page.
+The sheet is a body-level fixed surface, so no transformed menu card can clip it. It
+is a flex column: a header with BACK, the name field, a scrollable six-mode host grid
+(TDM, free-for-all, gun game, capture the flag, pumpkin bomb, TRAINING), and a
+**JOIN A MATCH** row with a JOIN MODE selector. The mode grid scrolls while JOIN and
+BACK stay visible at every tested size (1280×800, 640×360, 360×640, 320×568); the
+name field uses a 16 px font so iOS does not zoom. `test_small_layout.py` pins all of
+it, including a 360×340 short viewport (the area left above an on-screen keyboard).
 
-Three things are rewired because the server they used is gone:
+The dead matchmaker surfaces are **not shown at all**: the short room-code card,
+QUICK JOIN, CREATE A ROOM, ALL SERVERS, the server-browser step and the site's own
+mode step are hidden (their nodes stay for the site script's own wiring). A short
+room code is not accepted anywhere. The only multiplayer path is the long code below.
 
-- **Room-code JOIN.** The old matchmaker is gone. A short code now starts a join
-  match locally; the actual pairing uses the long JOIN/ANSWER codes from the in-game
-  panel (details under Multiplayer).
-- **Launch.** The menu ends by assigning to `location.href`. That URL carries mode,
-  map and room and is exactly what the game reads from the query string, so it is
-  handed to the shell, which opens a match frame with the same parameters.
-- **The server browser.** The step and its row renderer are the site's own; only the
-  source of the rows changed. A hosted room is recorded locally and listed there, so
-  ALL SERVERS shows the rooms this build actually has rather than failing to reach a
-  matchmaker.
+- **Hosting.** A mode in the sheet starts a local authoritative match. It is the same
+  mode/team-score match object as before. The host pairs players with the in-game
+  **PAIR** button or Esc-then-C.
+- **Joining.** JOIN A MATCH starts a client. It opens the long-code panel
+  automatically; the sheet's JOIN MODE should match the host's mode. There is no room
+  code, server list, invite auto-connect or short code.
+- **Launch.** The sheet hands the mode, map and name to the shell, which opens the
+  match frame with the same query parameters as a direct match URL.
 
 Links to pages a single file cannot serve (leaderboard, maps, ideas, updates, privacy
 and the rest) are removed rather than left to fail; every removal is counted in
 `tools/patch_home.py`, so an upstream layout change fails the build instead of
 shipping a dead link.
-
-Choosing a mode hosts a local match, which is what gives it a real match object —
-mode name, scoreboard, and team scores for the team modes — rather than the bare
-offline sandbox. Reloading a match URL restores that same mode. Nothing contacts a
-broker or matchmaker: a host is authoritative locally, and a joining player starts a
-join match and pairs with its long code. Room/invite links are shortcuts into that
-join flow, not automatic connection.
 
 `index.html` is the older standalone home page and is no longer required.
 
@@ -121,15 +124,17 @@ receives snapshots. The client's own prediction and reconciliation are untouched
 
 ### Pairing one player
 
-1. The host starts a match (a mode tile, QUICK JOIN or a room invite still gets them
-   into a host or join match). The host can pair players at any time: press **Esc**
-   (to leave mouse capture), then **C**, or use the notice.
-2. The joining player starts a **join** match. The pairing panel opens automatically.
-3. The joining player presses **COPY JOIN CODE**. That long `SF1:…` code is a complete
-   SDP offer including ICE candidates.
-4. Send the JOIN code to the host out-of-band. The host pastes it into the panel and
-   presses **PASTE CODE**. The panel produces the long **ANSWER** code.
-5. Send the ANSWER code back. The joining player pastes it and presses **PASTE CODE**.
+1. The host picks a mode in the play sheet. In the match, tap the **PAIR** button
+   (top right) — no keyboard is required. On desktop, Esc then C also opens it.
+2. The joining player picks **JOIN A MATCH** in the sheet, choosing the host's mode in
+   **JOIN MODE**. The match opens the pairing panel automatically.
+3. The joining player presses **GET JOIN CODE** / **COPY**. That long `SF1:…` code is
+   a complete SDP offer including ICE candidates. It arrives in the code box.
+4. Send the JOIN code to the host out-of-band. The host uses **PASTE** (clipboard) or
+   pastes into the box, then **CREATE ANSWER**. The panel produces the long **ANSWER**
+   code; **COPY ANSWER**.
+5. Send the ANSWER code back. The joining player pastes it with **PASTE**, then
+   presses **CONNECT**. The panel reports CONNECTED and closes.
    The WebRTC connection opens and the host seats them.
 
 `tools/test_peers.py` drives exactly those panel buttons, not a hidden API.
@@ -298,7 +303,8 @@ python3 tools/test_browsers.py chromium   # all flows, one browser (firefox/webk
 python3 tools/test_single.py              # site, PLAY, match frame, HOME, second match
 python3 tools/test_svg.py                 # SVG over http: IDB, about:blank, match, fps
 python3 tools/test_svg_file.py            # SVG from file://: inline frame, lock, HOME
-python3 tools/test_home.py                # single-file home: gate, mode list, branding
+python3 tools/test_home.py                # single-file home: sheet, mode grid, branding
+python3 tools/test_small_layout.py        # phone/short screens: sheet, JOIN, PAIR, panel
 python3 tools/test_fallback.py            # playable when pointer lock is refused
 python3 tools/test_resilience.py          # storage/IDB/popups/WebGL/blob/HOME failures
 python3 tools/test_menu_matrix.py         # headless menu/SVG matrix, no game (Linux/CI)
@@ -321,8 +327,12 @@ Install the engines once with `python3 -m playwright install chromium firefox we
 
 Executed from this workspace:
 
-- **macOS (this host), Chromium + Firefox + WebKit:** the full 38-check matrix passes in
-  all three engines; the resilience suite passes 56 checks, including direct
+- **macOS (this host), Chromium + Firefox:** the full 38-check matrix passes in both
+  engines; WebKit passes 37/38. WebKit's menu/match paths pass; its newly added
+  long-code join-panel probe does not find the iframe panel and is the one remaining
+  engine gap. The phone sheet/PAIR/panel checks pass in Chromium (test_small_layout),
+  and the long-code panel itself is exercised by test_single, test_peers and
+  test_browsers in Chromium/Firefox; the resilience suite passes 56 checks, including direct
   `?peer=&mode=` SVG matches over HTTP and `file://` followed by HOME; the five-cycle
   leak test returns 1 frame / 0 iframes / 3 canvases every time; in a run where the
   host's loopback ICE completed, the code-paired three-player graph opened (host 2
@@ -611,7 +621,7 @@ For FPS, the original source would not change the GPU/quality ceiling.
 stickfrag.com/            site root (document root for tools/serve.py)
   index.html              the real landing page, whole (built by patch_home.py)
   stickfrag.html          one file: the site and the game, generated (~10.4 MB)
-  stickfrag.svg           the same payload, IndexedDB/about:blank launcher, generated
+  stickfrag.svg           launcher: fetches/stores stickfrag.html, opens about:blank
   play/index.html         standalone game page (CSP, standalone.js, CSS, modulepreload)
   play/standalone.js      forces offline mode + default nickname
   play/main.js            installed lean build (~5.7 MiB)
@@ -669,9 +679,13 @@ schema/transport cluster; replay/review URLs are stripped. Source maps are not p
 (`/play/main.js.map` returns 404).
 
 The SVG is a launcher, not a picture: `<img>` and CSS backgrounds never execute SVG scripts.
-Open it directly, or through `<object>`/`<iframe>`. Over http(s) it launches an `about:blank`
-tab, where Chromium refuses pointer lock; the game's mouse-move fallback takes over. For
-pointer lock, open `stickfrag.html` directly (the file:// inline path keeps it).
+Open it directly, or through `<object>`/`<iframe>`. It does not carry the game; over http(s)
+it fetches the sibling `stickfrag.html` into IndexedDB and opens it in an `about:blank` tab,
+where Chromium refuses pointer lock, so the game's mouse-move fallback takes over. From
+`file://` a sibling cannot be fetched, so the launcher asks for `stickfrag.html` once through
+a file input; that pick is stored and drives the inline blob frame, which keeps pointer lock.
+For a plain file the launcher and `stickfrag.html` should sit side by side (or serve the folder
+over http://).
 
 Two Linux engine quirks are handled and tested: Chromium's Linux build refuses a blob iframe
 inside an SVG (the launcher's click-to-tab fallback is used), and headless WebKit on Linux may

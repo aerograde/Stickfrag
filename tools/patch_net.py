@@ -791,11 +791,8 @@ var __sfPeer = (() => {
       // No automatic signalling. The joining player creates a JOIN code from
       // the panel (C), sends it to the host, and pastes the host's ANSWER code
       // back. The local scene stays responsive while that happens.
-      G.setNotice("Press C to pair with the host.");
-      globalThis.__sfCodeUI?.show(
-        "Copy your JOIN code and send it to the host, then paste their ANSWER code here.",
-        "join"
-      );
+      G.setNotice("Tap PAIR to connect to the host.");
+      globalThis.__sfCodeUI?.show(null, "join");
     }
 
     let net = transport({ host: role === "host", selfId: 1, code });
@@ -866,7 +863,7 @@ def switch_boot(text: str) -> str:
       globalThis.__sfPeerDbg = __sfPeer.debug;
       // A host with no peers yet is already playing; tell it how to invite
       // instead of leaving the boot notice on screen.
-      if (__sfPeer.wanted() === "host") Wo.setNotice("Press Esc, then C, to pair players");
+      if (__sfPeer.wanted() === "host") Wo.setNotice("Tap PAIR or press C to connect players");
       Wo.sendLoadout(), N0();
     } catch (err) {
       console.error("sf-peer boot failed", err);

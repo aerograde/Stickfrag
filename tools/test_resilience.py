@@ -376,6 +376,8 @@ def scenario_rapid(p) -> None:
         page.wait_for_timeout(1800)
         check("rapid: double HOME leaves one frame", page.evaluate("() => document.querySelectorAll('iframe').length") == 0)
         check("rapid: double HOME has no error", page.evaluate("() => !document.getElementById('sf-error')"))
+        page.click(".play-big")
+        page.wait_for_timeout(300)
         page.click("#start-modes .mode-tile")
         second = game_in(page)
         check("rapid: second match", second is not None)
@@ -456,6 +458,18 @@ def scenario_svg_match_file(p) -> None:
         SVG_FILE + "?peer=host&mode=ffa&map=yard&name=tester",
         wait_until="load",
         timeout=180_000,
+    )
+    # file:// cannot fetch its sibling: the launcher asks for the game once.
+    page.wait_for_timeout(1000)
+    page.evaluate(
+        """(text) => {
+          const el = document.getElementById('sf-file');
+          const dt = new DataTransfer();
+          dt.items.add(new File([text], 'stickfrag.html', {type: 'text/html'}));
+          el.files = dt.files;
+          el.dispatchEvent(new Event('change', {bubbles: true}));
+        }""",
+        (Path(__file__).resolve().parent.parent / "stickfrag.com" / "stickfrag.html").read_text(encoding="utf-8"),
     )
     game = None
     deadline = time.monotonic() + 120

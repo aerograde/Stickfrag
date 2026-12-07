@@ -49,7 +49,8 @@ def home_shape(page) -> dict:
             overflowX: doc.scrollWidth > innerWidth + 4,
             haven: !!document.getElementById('gear-canvas'),
             play: !!document.querySelector('.play-big'),
-            join: !!document.getElementById('code-input'),
+            join: !!document.getElementById('sf-play-join'),
+            shortCodeVisible: (() => { const e = document.getElementById('code-input'); return !!e && e.getClientRects().length > 0; })(),
             gameNotStarted: !globalThis.__sfGame,
             deadLinks: [...document.querySelectorAll('a[href]')]
               .map((a) => a.getAttribute('href'))
@@ -101,27 +102,25 @@ def main() -> int:
             page.screenshot(path=f"{SHOT}-{w}x{h}.png")
             page.close()
 
-        # --- PLAY opens the mode list ---------------------------------------
-        # The nickname is required first, exactly as on the site.
+        # --- PLAY opens the single-file sheet --------------------------------
         home.click(".play-big")
-        home.wait_for_timeout(800)
-        gate = home.evaluate(
-            "() => document.getElementById('gear-error')?.textContent ?? ''"
-        )
-        home.fill("#gear-name", "tester")
-        home.click(".play-big")
-        home.wait_for_timeout(1200)
+        home.wait_for_timeout(600)
+        home.fill("#sf-play-name", "tester")
+        home.wait_for_timeout(300)
         modes = home.evaluate(
             """() => ({
-              step: document.getElementById('gear')?.dataset.step,
+              sheet: document.getElementById('sf-play')?.hidden === false,
               tiles: [...document.querySelectorAll('#start-modes .mode-tile')]
                 .map((b) => (b.textContent || '').trim().toUpperCase()),
               tileHeight: Math.round(
                 document.querySelector('#start-modes .mode-tile')
                   ?.getBoundingClientRect().height ?? 0
               ),
+              join: !!document.getElementById('sf-play-join'),
+              codeInput: document.getElementById('code-input')?.getClientRects().length ?? 0,
             })"""
         )
+        gate = "sheet" if modes["sheet"] else ""
         home.screenshot(path=str(SHOT) + "-modes.png")
 
         # --- choosing a mode starts that mode -------------------------------
@@ -177,6 +176,7 @@ def main() -> int:
         # --- and a second match starts --------------------------------------
         second = home.evaluate(
             """() => {
+              document.querySelector('.play-big')?.click();
               const t = document.querySelectorAll('#start-modes .mode-tile')[1];
               if (!t) return false;
               t.click();
@@ -210,15 +210,27 @@ def main() -> int:
         )
         reload_page.close()
 
-        # --- JOIN by room code ----------------------------------------------
+        # --- JOIN starts a client and its long-code panel -------------------
         join = browser.new_page(viewport={"width": 1280, "height": 800})
         join.on("pageerror", lambda e: errors.append("join: " + str(e)))
         join.goto(f"{BASE}/stickfrag.html", wait_until="load", timeout=90000)
-        join.wait_for_timeout(5000)
-        join.fill("#code-input", "K7QX2M")
-        join.press("#code-input", "Enter")
-        join.wait_for_timeout(2500)
+        join.wait_for_timeout(4000)
+        join.click(".play-big")
+        join.wait_for_timeout(400)
+        join.click("#sf-play-join")
+        join.wait_for_timeout(3000)
         join_url = join.url
+        join_panel = join.evaluate(
+            """() => {
+              const f = document.querySelector('#sf-game-frame');
+              const d = f && f.contentDocument;
+              return {
+                frame: !!f,
+                panel: !!(d && d.querySelector('#sf-p2p')),
+                pair: !!(d && d.querySelector('#sf-p2p-open')),
+              };
+            }"""
+        )
         join.close()
 
         browser.close()
@@ -230,15 +242,18 @@ def main() -> int:
                   for k, v in sizes.items()},
         "nameGate": gate,
         "modes": {
-            "step": modes["step"],
+            "sheet": modes["sheet"],
             "tileHeight": modes["tileHeight"],
             "tileCount": len(modes["tiles"]),
+            "join": modes["join"],
+            "codeInput": modes["codeInput"],
         },
         "live": live,
         "homeAgain": back,
         "secondMatch": again,
         "reloaded": reloaded,
         "joinUrl": join_url,
+        "joinPanel": join_panel,
         "externalRequests": external[:5],
         "errors": errors[:10],
     }
@@ -265,9 +280,11 @@ def main() -> int:
         # The point of parking the module: sitting on the menu must not pay for
         # a WebGL context or the 5.7 MB game.
         and home_state["gameNotStarted"]
-        # PLAY must demand a name, then open the mode list.
-        and bool(gate)
-        and modes["step"] == "start"
+        # PLAY opens the sheet; the sheet owns the modes and the JOIN action.
+        and modes["sheet"]
+        and modes["join"]
+        and modes["codeInput"] == 0
+        and not home_state["shortCodeVisible"]
         and any("TEAM DEATHMATCH" in t for t in modes["tiles"])
         and modes["tileHeight"] > 30
         and live["ready"]
@@ -297,6 +314,7 @@ def main() -> int:
         and reloaded["ready"]
         and reloaded["mode"] == "tdm"
         and "peer=join" in join_url
+        and join_panel["frame"] and join_panel["panel"] and join_panel["pair"]
         and not errors
         and not external
     )

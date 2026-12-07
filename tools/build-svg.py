@@ -1,30 +1,30 @@
-"""Wrap the single-file build in an SVG document.
+"""Build the SVG launcher.
 
 An `.svg` opened directly is an *XML* document, not an HTML one: `document.body`
 is null, and `document.createElement("canvas")` returns an `SVGElement` with no
 `getContext`. The game cannot run inside it.
 
-So the SVG carries the untouched HTML and launches it in a document that can run
-it. The launcher has one job, and does it in this order:
+The launcher does **not** embed the game. It acquires `stickfrag.html` at
+runtime, keeps it in this origin's IndexedDB vault, and launches it into an
+`about:blank` tab whose bootstrap reads the stored copy and becomes it:
 
-1. **Store the HTML in IndexedDB.** The single file is put into a `stickfrag`
-   database as a Blob, together with the boot script that adapts it to the
-   wrapper. This is the file the new tab will read. It is best-effort: private
-   modes and some file:// origins refuse storage, and the launcher still works
-   from memory in that case.
-2. **Launch it in `about:blank`.** A new tab is opened with a tiny bootstrap.
+1. **Acquire the HTML.** Over http(s) the sibling `stickfrag.html` is fetched
+   (or the URL named by `?src=`), with a progress readout. From `file://` a
+   sibling cannot be fetched, so the launcher asks for the file once through a
+   file input; that single pick is stored and every later open is instant.
+2. **Store it in IndexedDB** (`stickfrag` / `files` / `stickfrag.html`) as a
+   Blob together with the boot script. Best-effort: if storage is unavailable
+   the fetched text stays in memory and is written into the tab directly.
+3. **Launch it in `about:blank`.** A click opens a tab with a tiny bootstrap.
    That bootstrap reads the file from IndexedDB and becomes it with
-   `document.write`. If IndexedDB is unavailable in the tab, it asks the opener
-   for the file and the opener writes it directly. No server is involved.
-3. **On `file://`, prefer an inline blob frame.** A double-clicked SVG should
+   `document.write`. If the tab cannot use storage it asks the opener for the
+   file and the opener writes it directly.
+4. **On `file://`, prefer an inline blob frame.** A double-clicked SVG should
    just open the game in place, and Chromium grants pointer lock inside a blob
-   frame from `file://`. If the frame fails, the launcher falls back to the tab
-   path on the next retry.
+   frame from `file://`. If the frame fails, a click falls back to the tab.
 
-The payload sits in CDATA rather than an attribute because the file is ~10 MB and
-contains thousands of quotes and ampersands; CDATA needs no escaping. It is safe
-only because neither the payload nor the bootstrap contains `]]>` -- `build()`
-refuses otherwise.
+The payload is never part of this document; only the launcher UI and its script
+are. The single file itself is built by `build-single.py`.
 """
 
 from __future__ import annotations
@@ -92,6 +92,14 @@ TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
             style="width:100%;height:100%;border:0;display:block;background:#16121c"></iframe>
   </foreignObject>
 
+  <!-- file:// cannot fetch a sibling document, so the launcher asks for the
+       game once through this input. The pick is stored; later opens skip it. -->
+  <foreignObject x="0" y="0" width="1" height="1" style="overflow:visible">
+    <input xmlns="http://www.w3.org/1999/xhtml" id="sf-file" type="file"
+           accept=".html,text/html"
+           style="position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0"/>
+  </foreignObject>
+
   <!-- The tiny document a new about:blank tab starts from. It reads the stored
        file and becomes it. Kept as text so the launcher can substitute the
        wrapper's URL and query before writing it. -->
@@ -106,7 +114,6 @@ TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
 <div id="s">LOADING STICKFRAG</div>
 <script>
 (function () {
-  var q = "__SF_Q__", base = "__SF_BASE__";
   var status = document.getElementById("s");
   var told = false;
   function need(reason) {
@@ -152,17 +159,16 @@ TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
 </script>
 ]]></script>
 
-  <script type="text/plain" id="sf-source"><![CDATA[__SF_PAYLOAD__]]></script>
   <script><![CDATA[
   (function () {
-    var node = document.getElementById("sf-source");
     var hint = document.getElementById("sf-hint");
     var note = document.getElementById("sf-note");
     var screen = document.getElementById("sf-screen");
     var holder = document.getElementById("sf-frame-holder");
     var frame = document.getElementById("sf-frame");
     var bootTpl = document.getElementById("sf-boot-template");
-    if (!node) return;
+    var fileInput = document.getElementById("sf-file");
+    if (!bootTpl) return;
 
     var q = "", base = "";
     try {
@@ -172,7 +178,14 @@ TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
       base = href.split("?")[0].split("#")[0];
     } catch (e) {}
 
-    var payload = "";
+    var Q = new URLSearchParams(q);
+    var srcOverride = "";
+    try {
+      if (Q.get("src")) srcOverride = new URL(Q.get("src"), location.href).href;
+    } catch (e) {}
+
+    var payloadText = null;  // the game, in memory, this session (fetched or picked)
+    var record = null;       // the vault record {html: Blob, boot, nonce, q, source, stamp}
     var blobUrl = null;
     var popup = null;
     var launched = false;
@@ -180,9 +193,10 @@ TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
     var refilling = false;
     var pending = false;
     var forceTab = false;
-    var storage = "idle"; // idle | storing | ready | failed
+    var storage = "idle"; // idle | checking | downloading | storing | ready | failed
     var fromDisk = false;
     try { fromDisk = location.protocol === "file:"; } catch (e) {}
+
     // HOME returns to the menu, not into the same room again. The launch query
     // (peer/room/mode/map/play) belongs to the first match only.
     var menuQ = "";
@@ -196,28 +210,26 @@ TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
 
     function safe(v) { return JSON.stringify(v).replace(/</g, "\\\\u003c"); }
 
-    function readPayload() {
-      if (!payload) payload = node.textContent || "";
-      return payload;
-    }
-
     function status(text) { if (hint) hint.textContent = text; }
     function footnote(text) { if (note) note.textContent = text; }
 
+    function looksHtml(s) {
+      var head = String(s || "").replace(/^\\uFEFF/, "").replace(/^\\s+/, "").slice(0, 120).toLowerCase();
+      return head.indexOf("<!doctype html") === 0 || head.indexOf("<html") === 0;
+    }
+
     function nonceOf(html) {
-      var m = /<script nonce="([^"]+)"/.exec(html);
-      return m ? ' nonce="' + m[1] + '"' : "";
+      var m = /<script nonce="([^"]+)"/.exec(html || "");
+      return m ? m[1] : "";
     }
 
     // Everything the payload needs before its own scripts run: a storage shim
     // for opaque origins, the wrapper flags, the query and the invite base.
     // The payload must not frame its own URL -- inside the wrapper that URL is
     // the SVG, not a game -- so it runs in place in this disposable document.
-    // HOME asks the launcher for a fresh document instead; nesting a second
-    // blob frame inside this one is not stable in Chromium.
-    function makeBoot(html, query) {
+    function makeBoot(query, nonce) {
       var qq = query === undefined ? q : query;
-      return "<script" + nonceOf(html) + ">(function(){" +
+      return "<script" + (nonce ? ' nonce="' + nonce + '"' : "") + ">(function(){" +
         "try{localStorage.setItem('__sf_probe','1');localStorage.removeItem('__sf_probe');" +
         "localStorage.getItem('__sf_probe')}catch(e){" +
         "var mem=function(){var d={};return{" +
@@ -240,8 +252,8 @@ TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
         "})();" + "</" + "script>";
     }
 
-    function withBoot(html, query) {
-      var boot = makeBoot(html, query);
+    function withBoot(html, query, nonce) {
+      var boot = makeBoot(query, nonce === undefined ? nonceOf(html) : nonce);
       var at = html.indexOf("</head>");
       return at < 0 ? boot + html : html.slice(0, at) + boot + html.slice(at);
     }
@@ -253,30 +265,172 @@ TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
         .split('"__SF_BASE__"').join(safe(base));
     }
 
-    // --- IndexedDB ---------------------------------------------------------
-    function store() {
-      var html = readPayload();
-      var value = { html: new Blob([html], { type: "text/html" }), boot: makeBoot(html) };
-      storage = "storing";
-      try {
-        var req = indexedDB.open("stickfrag", 1);
-        req.onupgradeneeded = function () {
-          var db = req.result;
-          if (!db.objectStoreNames.contains("files")) db.createObjectStore("files");
+    // --- IndexedDB vault ---------------------------------------------------
+    function dbOpen() {
+      return new Promise(function (res, rej) {
+        var r = indexedDB.open("stickfrag", 1);
+        r.onupgradeneeded = function () {
+          var d = r.result;
+          if (!d.objectStoreNames.contains("files")) d.createObjectStore("files");
         };
-        req.onerror = function () { storage = "failed"; ready(); };
-        req.onsuccess = function () {
-          try {
-            var tx = req.result.transaction("files", "readwrite");
-            tx.objectStore("files").put(value, "stickfrag.html");
-            tx.oncomplete = function () {
-              storage = "ready";
-              ready();
-            };
-            tx.onerror = tx.onabort = function () { storage = "failed"; ready(); };
-          } catch (e) { storage = "failed"; ready(); }
-        };
-      } catch (e) { storage = "failed"; ready(); }
+        r.onsuccess = function () { res(r.result); };
+        r.onerror = function () { rej(r.error); };
+      });
+    }
+    function vaultGet() {
+      return dbOpen().then(function (db) {
+        return new Promise(function (res, rej) {
+          var g = db.transaction("files", "readonly").objectStore("files").get("stickfrag.html");
+          g.onsuccess = function () { res(g.result || null); };
+          g.onerror = function () { rej(g.error); };
+        });
+      });
+    }
+    function vaultPut(rec) {
+      return dbOpen().then(function (db) {
+        return new Promise(function (res, rej) {
+          var t = db.transaction("files", "readwrite");
+          t.objectStore("files").put(rec, "stickfrag.html");
+          t.oncomplete = function () { res(); };
+          t.onerror = t.onabort = function () { rej(t.error); };
+        });
+      });
+    }
+    function vaultClear() {
+      return dbOpen().then(function (db) {
+        return new Promise(function (res, rej) {
+          var t = db.transaction("files", "readwrite");
+          t.objectStore("files").clear();
+          t.oncomplete = function () { res(); };
+          t.onerror = t.onabort = function () { rej(t.error); };
+        });
+      });
+    }
+
+    function blobText(b) {
+      return b && b.text ? b.text() : Promise.resolve(b);
+    }
+
+    // The game text, from memory if this session has it, else from the vault.
+    function readPayload() {
+      if (payloadText != null) return Promise.resolve(payloadText);
+      if (record && record.html) {
+        return blobText(record.html).then(function (h) { payloadText = h; return h; });
+      }
+      return vaultGet().then(function (rec) {
+        if (!rec || !rec.html) return "";
+        record = rec;
+        return blobText(rec.html).then(function (h) { payloadText = h; return h; });
+      });
+    }
+
+    // Persist the game and remember it. The Blob is written to storage; the
+    // text stays in memory so a tab that cannot read storage is still served.
+    function storeText(html, source, stamp) {
+      payloadText = html;
+      var nonce = nonceOf(html);
+      var rec = {
+        html: new Blob([html], { type: "text/html" }),
+        boot: makeBoot(q, nonce),
+        nonce: nonce,
+        q: q,
+        source: source,
+        stamp: stamp
+      };
+      record = rec;
+      return vaultPut(rec).then(function () { return rec; });
+    }
+
+    // --- acquiring the game ------------------------------------------------
+    function bytes(n) {
+      if (!isFinite(n) || n <= 0) return "0 B";
+      var u = ["B", "KB", "MB", "GB"], i = 0;
+      while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+      return (n >= 10 || i === 0 ? n.toFixed(0) : n.toFixed(1)) + " " + u[i];
+    }
+
+    function progress(have, total) {
+      if (total) {
+        var pct = Math.max(0, Math.min(100, Math.round(have / total * 100)));
+        status("DOWNLOADING THE GAME " + pct + "%");
+        footnote(bytes(have) + " OF " + bytes(total));
+      } else {
+        status("DOWNLOADING THE GAME");
+        footnote(bytes(have));
+      }
+    }
+
+    function headStamp(url) {
+      return fetch(url, { method: "HEAD", cache: "no-store" }).then(function (r) {
+        if (!r.ok) throw new Error("HEAD " + r.status);
+        return (r.headers.get("last-modified") || "") + "|" + (r.headers.get("content-length") || "");
+      });
+    }
+
+    function fetchText(url, onProgress) {
+      return fetch(url, { cache: "no-store" }).then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status + " for " + url);
+        var total = Number(r.headers.get("content-length") || 0);
+        if (!r.body || !r.body.getReader) return r.text();
+        var reader = r.body.getReader(), dec = new TextDecoder(), parts = [], have = 0;
+        function pump() {
+          return reader.read().then(function (step) {
+            if (step.done) { parts.push(dec.decode()); return parts.join(""); }
+            have += step.value.length;
+            parts.push(dec.decode(step.value, { stream: true }));
+            if (onProgress) onProgress(have, total);
+            return pump();
+          });
+        }
+        return pump();
+      });
+    }
+
+    function acquire() {
+      storage = "checking";
+      status("CHECKING");
+      footnote("");
+      var got;
+      try { got = vaultGet(); } catch (e) { got = Promise.reject(e); }
+      return got.catch(function () { return null; }).then(function (rec) {
+        if (fromDisk) {
+          if (rec && rec.html) { record = rec; storage = "ready"; ready(); return; }
+          storage = "idle";
+          status("THE GAME IS NOT STORED YET");
+          footnote("CLICK TO CHOOSE stickfrag.html — OR SERVE THIS FOLDER OVER http://");
+          return;
+        }
+        var src = srcOverride || new URL("stickfrag.html", location.href).href;
+        var stampP = headStamp(src).catch(function () { return ""; });
+        return stampP.then(function (stamp) {
+          if (rec && rec.html && rec.source === src && (!stamp || rec.stamp === stamp)) {
+            record = rec;
+            if (rec.q !== q) {
+              var fresh = {
+                html: rec.html, boot: makeBoot(q, rec.nonce || ""),
+                nonce: rec.nonce || "", q: q, source: rec.source, stamp: rec.stamp
+              };
+              record = fresh;
+              vaultPut(fresh).catch(function () {});
+            }
+            storage = "ready";
+            ready();
+            return;
+          }
+          storage = "downloading";
+          progress(0, 0);
+          return fetchText(src, progress).then(function (html) {
+            if (!looksHtml(html)) throw new Error("The file at " + src + " is not an HTML document.");
+            return storeText(html, src, stamp || ("len:" + html.length))
+              .catch(function () { /* storage failed: keep it in memory */ })
+              .then(function () { storage = "ready"; ready(); });
+          });
+        });
+      }).catch(function (e) {
+        storage = "failed";
+        status("COULD NOT LOAD THE GAME");
+        footnote(((e && e.message) ? e.message : "unknown error").slice(0, 140));
+      });
     }
 
     // --- launcher ----------------------------------------------------------
@@ -290,16 +444,19 @@ TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
       if (holder) holder.setAttribute("style", "display:block");
     }
 
+    function pick() {
+      if (fileInput) { try { fileInput.click(); } catch (e) {} }
+      status("CHOOSE stickfrag.html");
+      footnote("THE GAME FILE — IT IS STORED AFTER THIS ONE PICK");
+    }
+
     function ready() {
       if (launched) return;
       if (pending) {
         pending = false;
         // A file:// inline launch does not need a fresh gesture. A tab does:
         // this callback comes from IndexedDB, so window.open would be blocked.
-        if (fromDisk && !forceTab) {
-          launch();
-          return;
-        }
+        if (fromDisk && !forceTab) { launch(); return; }
         show();
         status("READY — CLICK TO START");
         footnote("THE GAME IS STORED — CLICK ANYWHERE TO OPEN IT");
@@ -325,35 +482,36 @@ TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
     }
 
     function openInline() {
-      try {
-        var html = withBoot(readPayload());
-        hide();
-        blobUrl = URL.createObjectURL(new Blob([html], { type: "text/html" }));
-        frame.src = blobUrl;
-        status("");
-        footnote("RUNNING IN THIS PAGE");
-        launched = true;
-        launching = false;
-        var done = false;
-        var guard = setTimeout(function () {
-          if (!done) failInline("THE INLINE FRAME DID NOT LOAD");
-        }, 20000);
-        frame.addEventListener("load", function () {
-          if (done) return;
-          done = true;
-          clearTimeout(guard);
-          var loadedUrl = blobUrl;
-          blobUrl = null;
-          setTimeout(function () {
-            if (loadedUrl) {
-              try { URL.revokeObjectURL(loadedUrl); } catch (e) {}
-            }
-          }, 1500);
-        });
-        return true;
-      } catch (e) {
-        return false;
-      }
+      hide();
+      status("");
+      footnote("RUNNING IN THIS PAGE");
+      launched = true;
+      launching = false;
+      readPayload().then(function (html) {
+        if (!html) { failInline("THE STORED GAME IS EMPTY"); return; }
+        try {
+          var doc = withBoot(html);
+          blobUrl = URL.createObjectURL(new Blob([doc], { type: "text/html" }));
+          var done = false;
+          var guard = setTimeout(function () {
+            if (!done) failInline("THE INLINE FRAME DID NOT LOAD");
+          }, 20000);
+          frame.addEventListener("load", function () {
+            if (done) return;
+            done = true;
+            clearTimeout(guard);
+            var loadedUrl = blobUrl;
+            blobUrl = null;
+            setTimeout(function () {
+              if (loadedUrl) { try { URL.revokeObjectURL(loadedUrl); } catch (e) {} }
+            }, 1500);
+          });
+          frame.src = blobUrl;
+        } catch (e) {
+          failInline("THE INLINE FRAME COULD NOT START");
+        }
+      }, function () { failInline("THE STORED GAME COULD NOT BE READ"); });
+      return true;
     }
 
     function openTab() {
@@ -402,9 +560,15 @@ TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
       if (launched || launching) return true;
       // The about:blank tab reads the stored file. Wait for the store rather
       // than racing it and falling back to a direct write every time.
-      if (storage === "storing") {
+      if (storage === "checking" || storage === "downloading" || storage === "storing") {
         pending = true;
         status("PREPARING");
+        return false;
+      }
+      if (storage !== "ready") {
+        if (fromDisk) { pick(); return false; }
+        status("THE GAME IS NOT READY YET");
+        footnote("CHECK THE MESSAGE ABOVE, THEN CLICK AGAIN");
         return false;
       }
       launching = true;
@@ -419,7 +583,9 @@ TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
     }
 
     function retry() {
-      if (!launched) launch();
+      if (launched) return;
+      if (fromDisk && storage !== "ready") { pick(); return; }
+      launch();
     }
 
     document.documentElement.addEventListener("click", retry);
@@ -437,60 +603,86 @@ TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
       footnote("LOADING");
       try { frame.src = "about:blank"; } catch (e) {}
       setTimeout(function () {
-        try {
-          var html = withBoot(readPayload(), menuQ);
-          if (blobUrl) {
-            try { URL.revokeObjectURL(blobUrl); } catch (e) {}
-            blobUrl = null;
-          }
-          blobUrl = URL.createObjectURL(new Blob([html], { type: "text/html" }));
-          var guard = setTimeout(function () {
-            if (!launched) { refilling = false; return; }
+        readPayload().then(function (html) {
+          if (!html) {
             refilling = false;
             launched = false;
             launching = false;
             show();
             status("COULD NOT RETURN TO THE MENU");
             footnote("CLICK TO START AGAIN");
-          }, 20000);
-          var back = function () {
-            if (frame.src !== blobUrl) return;
-            frame.removeEventListener("load", back);
-            clearTimeout(guard);
+            return;
+          }
+          try {
+            var doc = withBoot(html, menuQ);
+            if (blobUrl) {
+              try { URL.revokeObjectURL(blobUrl); } catch (e) {}
+              blobUrl = null;
+            }
+            blobUrl = URL.createObjectURL(new Blob([doc], { type: "text/html" }));
+            var guard = setTimeout(function () {
+              if (!launched) { refilling = false; return; }
+              refilling = false;
+              launched = false;
+              launching = false;
+              show();
+              status("COULD NOT RETURN TO THE MENU");
+              footnote("CLICK TO START AGAIN");
+            }, 20000);
+            var back = function () {
+              if (frame.src !== blobUrl) return;
+              frame.removeEventListener("load", back);
+              clearTimeout(guard);
+              refilling = false;
+              hide();
+              status("");
+              footnote("RUNNING IN THIS PAGE");
+            };
+            frame.addEventListener("load", back);
+            frame.src = blobUrl;
+            launched = true;
+            launching = false;
+          } catch (e) {
             refilling = false;
-            hide();
-            status("");
-            footnote("RUNNING IN THIS PAGE");
-          };
-          frame.addEventListener("load", back);
-          frame.src = blobUrl;
-          launched = true;
-          launching = false;
-        } catch (e) {
+            launched = false;
+            launching = false;
+            show();
+            status("COULD NOT RETURN TO THE MENU");
+            footnote("CLICK TO START AGAIN");
+          }
+        }, function () {
           refilling = false;
           launched = false;
           launching = false;
           show();
           status("COULD NOT RETURN TO THE MENU");
           footnote("CLICK TO START AGAIN");
-        }
+        });
       }, 80);
     }
 
     function refillTab() {
-      try {
-        var doc = popup.document;
-        doc.open();
-        doc.write(withBoot(readPayload(), menuQ));
-        doc.close();
-        try { popup.focus(); } catch (e) {}
-      } catch (e) {
+      readPayload().then(function (html) {
+        try {
+          var doc = popup.document;
+          doc.open();
+          doc.write(withBoot(html, menuQ));
+          doc.close();
+          try { popup.focus(); } catch (e) {}
+        } catch (e) {
+          launched = false;
+          launching = false;
+          show();
+          status("COULD NOT RETURN TO THE MENU");
+          footnote("CLICK TO START AGAIN");
+        }
+      }, function () {
         launched = false;
         launching = false;
         show();
         status("COULD NOT RETURN TO THE MENU");
         footnote("CLICK TO START AGAIN");
-      }
+      });
     }
 
     addEventListener("message", function (event) {
@@ -507,35 +699,60 @@ TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
       }
       if (!popup || event.source !== popup) return;
       if (data.__sf === "need-file") {
-        try {
-          var doc = popup.document;
-          doc.open();
-          doc.write(withBoot(readPayload()));
-          doc.close();
-          try { popup.postMessage({ __sf: "launched" }, "*"); } catch (e) {}
-        } catch (e) {
-          launched = false;
-          launching = false;
-          show();
-          status("THE TAB COULD NOT READ THE GAME");
-          footnote("CLOSE THE TAB, ALLOW POP-UPS, AND CLICK AGAIN");
-        }
+        readPayload().then(function (html) {
+          try {
+            if (!html) throw new Error("empty");
+            var doc = popup.document;
+            doc.open();
+            doc.write(withBoot(html));
+            doc.close();
+            try { popup.postMessage({ __sf: "launched" }, "*"); } catch (e) {}
+          } catch (e) {
+            launched = false;
+            launching = false;
+            show();
+            status("THE TAB COULD NOT READ THE GAME");
+            footnote("CLOSE THE TAB, ALLOW POP-UPS, AND CLICK AGAIN");
+          }
+        });
       }
       // `launched` is informational; the payload stays for HOME.
     });
 
-    // Read the payload once and put it in IndexedDB before offering the button.
-    readPayload();
-    if (!payload || payload.length < 1000) {
-      status("THE GAME PAYLOAD IS MISSING");
-      footnote("REBUILD THE SVG BEFORE OPENING IT");
-      return;
+    if (fileInput) {
+      fileInput.addEventListener("change", function () {
+        var f = fileInput.files && fileInput.files[0];
+        if (!f) return;
+        storage = "storing";
+        status("READING THE GAME");
+        footnote(f.name || "");
+        var reader = new FileReader();
+        reader.onload = function () {
+          var html = String(reader.result || "");
+          if (!looksHtml(html)) {
+            storage = "failed";
+            status("THAT FILE IS NOT THE GAME");
+            footnote("CHOOSE stickfrag.html");
+            return;
+          }
+          storeText(html, "file:" + (f.name || ""), "len:" + html.length)
+            .catch(function () { /* memory only */ })
+            .then(function () { storage = "ready"; ready(); });
+        };
+        reader.onerror = function () {
+          storage = "failed";
+          status("THE FILE COULD NOT BE READ");
+        };
+        reader.readAsText(f);
+      });
     }
-    status("PREPARING");
-    footnote("STORING THE GAME FOR OFFLINE PLAY");
-    store();
-    // Storage can take a moment for 10 MB; never leave the launcher dead.
-    setTimeout(function () { if (storage !== "ready" && !launched) ready(); }, 2500);
+
+    // Read the stored copy, else fetch the sibling (http) or ask for the file
+    // (file://) before offering the button.
+    var booting = Q.get("reset") === "1"
+      ? vaultClear().catch(function () {}).then(acquire)
+      : acquire();
+    booting.catch(function () {});
   })();
   ]]></script>
 </svg>
@@ -543,10 +760,9 @@ TEMPLATE = """<?xml version="1.0" encoding="UTF-8"?>
 
 
 def build() -> None:
-    html = SRC.read_text(encoding="utf-8")
-    if "]]>" in html:
-        sys.exit("build-svg: payload contains ']]>', which would end the CDATA block")
-    doc = TEMPLATE.replace("__SF_PAYLOAD__", html)
+    if not SRC.is_file():
+        sys.exit(f"build-svg: missing {SRC.relative_to(ROOT)}; build the single file first")
+    doc = TEMPLATE
     # An SVG is parsed as XML, so a stray token is a blank page, not a warning.
     try:
         ET.fromstring(doc)

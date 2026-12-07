@@ -1,16 +1,18 @@
-"""Test the SVG build over http.
+"""Test the SVG launcher over http.
 
-`stickfrag.svg` carries the whole single file and runs it in a nested browsing
-context. Which one depends on where the file came from:
+`stickfrag.svg` does not embed the game: it fetches `stickfrag.html` into an
+IndexedDB vault and launches it in a nested browsing context. Which one depends
+on where the file came from:
 
 * `file://` -- an inline `<iframe>` fed a blob URL, in place. Pointer lock works
-  there, which is what makes the game playable. `tools/test_svg_file.py` asserts
-  that path end to end.
+  there, which is what makes the game playable. The launcher asks for the file
+  once there; `tools/test_svg_file.py` asserts that path end to end.
 * `http(s)` -- a new tab. Chromium refuses pointer lock inside a blob document
   served over http, so the popup is the only path that gives a playable match.
 
 What this asserts over http:
-  * the SVG page renders its launcher and offers a clickable retry,
+  * the SVG page renders its launcher and holds no embedded payload,
+  * it fetches the sibling file and stores it in IndexedDB,
   * opening it produces a tab holding the game,
   * the query string survives into that tab, so invite links still resolve,
   * the menu is the whole site and renders the mode tiles,
@@ -66,8 +68,7 @@ def main() -> int:
               return {
                 hint: hint ? hint.textContent : null,
                 hasButton: !!button,
-                payloadLeft: (document.getElementById('sf-source') || {}).textContent
-                  ? document.getElementById('sf-source').textContent.length : 0,
+                embedded: !!document.getElementById('sf-source'),
               };
             }"""
         )
@@ -97,12 +98,7 @@ def main() -> int:
 
         game.wait_for_selector(".play-big", timeout=60_000)
         game.wait_for_timeout(1500)
-        # The launcher keeps the source so HOME in the tab can rewrite the menu.
         page.wait_for_timeout(4000)
-        launcher["payloadLeft"] = page.evaluate(
-            "() => (document.getElementById('sf-source') || {}).textContent"
-            " ? document.getElementById('sf-source').textContent.length : 0"
-        )
 
         stored = page.evaluate(
             """() => new Promise((res) => {
@@ -150,7 +146,7 @@ def main() -> int:
             }"""
         )
         game.wait_for_timeout(900)
-        step = game.evaluate("() => document.getElementById('gear').dataset.step")
+        step = game.evaluate("() => document.getElementById('sf-play')?.hidden === false")
 
         game.evaluate("() => document.querySelector('#start-modes .mode-tile').click()")
         game.wait_for_function("() => window.__sfGame && window.__sfGame.ready", timeout=90_000)
@@ -185,8 +181,9 @@ def main() -> int:
 
     checks = {
         "launcher renders": launcher["hasButton"] and launcher["hint"] is not None,
-        "launcher keeps the file for HOME": launcher["payloadLeft"] > 0,
-        "payload stored in IndexedDB": bool(stored) and stored["html"] > 1_000_000
+        "payload is not embedded": launcher["embedded"] is False,
+        "payload fetched and stored in IndexedDB": bool(stored)
+        and stored["html"] > 1_000_000
         and stored["boot"] == "string",
         "tab loaded from IndexedDB": load_source == "idb",
         "query string reaches the tab": "name=tester" in (menu["search"] or ""),
@@ -196,7 +193,7 @@ def main() -> int:
         "menu does not overflow sideways": menu["overflowX"] is False,
         "mode tiles render": menu["tiles"] >= 5,
         "game parked until asked": menu["gameRunning"] is False,
-        "PLAY opens the mode list": step == "start",
+        "PLAY opens the mode sheet": step is True,
         "match starts in place": match["selfId"] == 1,
         "chosen mode is applied": match["mode"] == "tdm",
         "team mode has team scores": match["teams"] == [0, 0],

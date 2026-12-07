@@ -7,7 +7,7 @@
       -> build/main.js            (esbuild, pinned version)
       -> stickfrag.com/play/main.js
       -> stickfrag.com/stickfrag.html  (single self-contained file)
-      -> stickfrag.com/stickfrag.svg   (same payload, wrapper)
+      -> stickfrag.com/stickfrag.svg   (launcher: fetches the single file into a vault)
 
 Every patch is an exact-match replacement, so a moved upstream fails the build
 instead of silently producing a half-patched client.

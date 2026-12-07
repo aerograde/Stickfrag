@@ -92,22 +92,49 @@ PIP_CSS = """
 """
 
 P2P_CSS = """
-#sf-p2p { position: fixed; inset: 0; z-index: 60; display: none; place-items: center;
-  background: rgba(21,17,28,.82); font: 600 14px/1.4 ui-sans-serif, system-ui, sans-serif;
+#sf-p2p-open { position: fixed; top: max(10px, env(safe-area-inset-top));
+  right: max(10px, env(safe-area-inset-right)); z-index: 59; min-height: 44px;
+  padding: 0 14px; border: 2px solid #15111c; background: #ffd23f; color: #15111c;
+  font: 800 12px/1 ui-sans-serif, system-ui, sans-serif; letter-spacing: .08em;
+  cursor: pointer; touch-action: manipulation; box-shadow: 3px 3px 0 #000; }
+#sf-p2p-open[hidden] { display: none !important; }
+#sf-p2p { position: fixed; left: 0; right: 0; top: var(--sf-vv-top, 0px);
+  height: var(--sf-vvh, 100dvh); z-index: 60; display: none; overflow-y: auto;
+  -webkit-overflow-scrolling: touch; box-sizing: border-box;
+  padding: max(8px, env(safe-area-inset-top)) 8px max(8px, env(safe-area-inset-bottom));
+  background: rgba(21,17,28,.88); font: 600 14px/1.4 ui-sans-serif, system-ui, sans-serif;
   pointer-events: none; }
-#sf-p2p.on { display: grid; }
+#sf-p2p.on { display: block; }
 #sf-p2p-backdrop { position: absolute; inset: 0; pointer-events: auto; }
 #sf-p2p .box { position: relative; z-index: 1; pointer-events: auto;
-  width: min(560px, 92vw); background: #fff4dc; color: #15111c;
-  border: 3px solid #15111c; box-shadow: 8px 8px 0 #15111c; padding: 20px; }
-#sf-p2p h3 { margin: 0 0 6px; font-size: 18px; letter-spacing: .04em; }
-#sf-p2p p { margin: 0 0 10px; font-weight: 500; }
-#sf-p2p textarea { width: 100%; height: 92px; resize: none; font: 500 12px/1.35 ui-monospace, monospace;
-  border: 2px solid #15111c; background: #fffdf7; padding: 8px; box-sizing: border-box; }
-#sf-p2p .row { display: flex; gap: 8px; margin-top: 10px; }
-#sf-p2p button { flex: 1; font: 800 13px/1 ui-sans-serif, system-ui, sans-serif; padding: 11px;
-  border: 3px solid #15111c; background: #ffd23f; cursor: pointer; box-shadow: 4px 4px 0 #15111c; }
+  display: flex; flex-direction: column; width: min(560px, 100%);
+  max-height: calc(var(--sf-vvh, 100dvh) - 16px); margin: 0 auto;
+  overflow-y: auto; background: #fff4dc; color: #15111c;
+  border: 3px solid #15111c; box-shadow: 6px 6px 0 #15111c; padding: 16px;
+  box-sizing: border-box; }
+#sf-p2p h3 { margin: 0 0 4px; font-size: 17px; letter-spacing: .04em; flex: 0 0 auto; }
+#sf-p2p p { margin: 0 0 8px; font-weight: 500; font-size: 13px; flex: 0 0 auto; }
+#sf-p2p textarea { width: 100%; flex: 1 1 auto; min-height: 64px; max-height: 30vh;
+  resize: none; font: 500 16px/1.35 ui-monospace, monospace;
+  border: 2px solid #15111c; background: #fffdf7; padding: 8px; box-sizing: border-box;
+  -webkit-text-size-adjust: 100%; }
+#sf-p2p .row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+  margin-top: 8px; flex: 0 0 auto; }
+#sf-p2p button { min-height: 48px; font: 800 12px/1.15 ui-sans-serif, system-ui, sans-serif;
+  padding: 10px 6px; border: 3px solid #15111c; background: #ffd23f; color: #15111c;
+  cursor: pointer; touch-action: manipulation; box-shadow: 3px 3px 0 #15111c; }
+#sf-p2p button:disabled { opacity: .55; }
 #sf-p2p button.dark { background: #15111c; color: #fff4dc; }
+#sf-p2p-accept { grid-column: 1 / -1; }
+#pause-invite, #weekend-bots-make { display: none !important; }
+@media (max-height: 430px) {
+  #sf-p2p .box { padding: 10px; }
+  #sf-p2p h3 { font-size: 15px; }
+  #sf-p2p p { margin-bottom: 4px; font-size: 12px; }
+  #sf-p2p textarea { min-height: 48px; max-height: 22vh; }
+  #sf-p2p .row { margin-top: 4px; gap: 4px; }
+  #sf-p2p button { min-height: 42px; }
+}
 """
 
 # The home page is the real site: it scrolls, and everything below the hero is
@@ -119,6 +146,70 @@ P2P_CSS = """
 #   * The server-browser entry point is hidden: its step is not part of this build.
 SF_HOME_CSS = """
 #sf-home-root { display: block; }
+
+/* The single-file build has no matchmaker. These are the dead matchmaking
+   surfaces: the short room-code card, CREATE ROOM, QUICK JOIN, the server
+   browser and the room/invite setup. The elements stay in the DOM because the
+   site's own script wires them, but they are never shown. */
+#code-card,
+#start-create,
+#start-quick,
+#start-servers,
+#step-servers,
+#step-invite,
+#gear-invite,
+#weekend-bots-make,
+#gear .phone-note,
+#start-modes .tile-live,
+#start-modes .tile-join,
+#step-start,
+#step-game,
+#step-how,
+#step-map,
+#step-invite,
+#step-servers { display: none !important; }
+
+@media (pointer: coarse) {
+  #sf-home-root .js-play { display: none !important; }
+}
+
+/* One real second way in: the long-code join match. */
+#sf-join-match { min-height: 86px; }
+
+/* The mode list has six rows now (five modes + Training). Let the grid own its
+   height rather than the old fixed five-row box. */
+#start-modes { height: auto !important; grid-template-rows: none !important;
+  grid-auto-rows: var(--tile-row, 86px); }
+#start-modes .mode-tile { height: var(--tile-row, 86px); }
+
+/* Short viewports: the picker becomes the screen, with a scrollable mode list
+   and the JOIN/BACK actions always visible instead of hanging below the fold. */
+@media (max-width: 1000px), (max-height: 720px) {
+  #gear[data-step='start'] { overflow: visible !important; }
+  #gear[data-step='start'] #step-start:not(.off) {
+    position: fixed !important; inset: 0 !important; z-index: 80;
+    display: flex !important; flex-direction: column; gap: 8px;
+    width: 100%; height: 100vh; height: 100dvh;
+    max-height: 100vh; max-height: 100dvh;
+    box-sizing: border-box; overflow: hidden;
+    padding: max(10px, env(safe-area-inset-top)) 12px max(10px, env(safe-area-inset-bottom));
+    background: #16121c; color: #fff4dc;
+  }
+  #step-start .pick-label { flex: 0 0 auto; margin: 0; color: #fff4dc; }
+  #start-modes { flex: 1 1 auto; min-height: 0; overflow-y: auto;
+    -webkit-overflow-scrolling: touch; padding: 2px 0 4px;
+    grid-auto-rows: minmax(72px, auto); }
+  #start-modes .mode-tile { min-height: 72px; height: auto !important; }
+  #sf-join-match { flex: 0 0 auto; min-height: 64px; margin: 0; }
+  #step-start .back { flex: 0 0 auto; min-height: 48px; color: #fff4dc; }
+  #step-start .back span { color: inherit; }
+}
+
+#gear .play-big { animation: none !important; }
+/* Keep the first PLAY fully on screen on short laptop/phone screens. */
+@media (max-height: 700px) {
+  #gear .play-big { height: clamp(68px, 15vh, 108px) !important; min-height: 68px; animation: none !important; }
+}
 """
 
 # The HUD panels are sized for a desktop window: #health is 220 px wide, the ammo
@@ -163,15 +254,50 @@ NARROW_HUD_CSS = """
 """
 
 P2P_MARKUP = """
+<button id="sf-p2p-open" type="button" aria-label="Pair players with a long code" hidden>PAIR</button>
 <div id="sf-p2p" aria-hidden="true">
   <div id="sf-p2p-backdrop"></div>
-  <div class="box" role="dialog" aria-label="Pair with long codes">
+  <div class="box" role="dialog" aria-modal="true" aria-label="Pair with long codes">
     <h3>CONNECT BY CODE</h3>
     <p id="sf-p2p-help"></p>
-    <textarea id="sf-p2p-code" spellcheck="false" autocapitalize="off"></textarea>
+    <textarea id="sf-p2p-code" spellcheck="false" autocapitalize="off" autocomplete="off"
+      autocorrect="off" inputmode="text" aria-label="Long JOIN or ANSWER code"></textarea>
     <div class="row">
-      <button id="sf-p2p-copy" type="button">COPY JOIN CODE</button>
-      <button id="sf-p2p-accept" type="button" class="dark">PASTE CODE</button>
+      <button id="sf-p2p-copy" type="button">GET JOIN CODE</button>
+      <button id="sf-p2p-paste" type="button">PASTE</button>
+      <button id="sf-p2p-accept" type="button" class="dark">CONNECT</button>
+    </div>
+  </div>
+</div>
+"""
+
+PLAY_SHEET = """
+<div id="sf-play" hidden>
+  <div class="box">
+    <header>
+      <b>STICKFRAG<span>.HTML</span></b>
+      <button id="sf-play-back" type="button" aria-label="Back to the home page">BACK</button>
+    </header>
+    <p class="hint">HOST A MODE BELOW · OR JOIN A MATCH WITH THE HOST LONG CODE</p>
+    <label class="name">NAME <input id="sf-play-name" maxlength="16" autocomplete="off" spellcheck="false" /></label>
+    <div id="start-modes" class="mode-tiles" role="group" aria-label="Host a match">
+      <button class="mode-tile" type="button" data-mode="tdm" data-map="yard" data-bots="0"><b>TEAM DEATHMATCH</b><span>Two teams, blue against red.</span></button>
+      <button class="mode-tile" type="button" data-mode="ffa" data-map="yard" data-bots="0"><b>FREE-FOR-ALL</b><span>Everyone for themself.</span></button>
+      <button class="mode-tile" type="button" data-mode="gungame" data-map="yard" data-bots="0"><b>GUN GAME</b><span>A new gun every two kills.</span></button>
+      <button class="mode-tile" type="button" data-mode="ctf" data-map="yard" data-bots="0"><b>CAPTURE THE FLAG</b><span>Take the enemy flag home.</span></button>
+      <button class="mode-tile" type="button" data-mode="bomb" data-map="yard" data-bots="0"><b>PUMPKIN BOMB</b><span>Plant the pumpkin bomb or stop it.</span></button>
+      <button class="mode-tile" id="start-training" type="button" data-mode="ffa" data-map="yard" data-bots="4"><b>TRAINING</b><span>A free-for-all against four bots.</span></button>
+    </div>
+    <div class="join-row">
+      <label for="sf-play-join-mode">JOIN MODE</label>
+      <select id="sf-play-join-mode" aria-label="The mode the host chose">
+        <option value="ffa">FREE-FOR-ALL</option>
+        <option value="tdm">TEAM DEATHMATCH</option>
+        <option value="gungame">GUN GAME</option>
+        <option value="ctf">CAPTURE THE FLAG</option>
+        <option value="bomb">PUMPKIN BOMB</option>
+      </select>
+      <button id="sf-play-join" type="button"><b>JOIN A MATCH</b><span>Pair with the host long JOIN/ANSWER code.</span></button>
     </div>
   </div>
 </div>
@@ -192,69 +318,164 @@ P2P_SCRIPT = r"""
   const help = el('sf-p2p-help');
   const box = el('sf-p2p-code');
   const copy = el('sf-p2p-copy');
+  const paste = el('sf-p2p-paste');
   const accept = el('sf-p2p-accept');
+  const openBtn = el('sf-p2p-open');
+  let mode = 'join';
   const typing = (e) => {
     const t = e.target;
     return !!(t && (t.matches?.('input,textarea,select,[contenteditable]') || t.isContentEditable));
   };
   const role = () => (globalThis.__sfPeerDbg?.()?.role === 'host' ? 'host' : 'join');
-  const show = (text, mode) => {
-    panel.classList.add('on');
-    panel.dataset.mode = mode || role();
-    help.textContent = text;
-    copy.textContent = panel.dataset.mode === 'host' ? 'COPY ANSWER CODE' : 'COPY JOIN CODE';
+  const helpFor = (m) => (m === 'host'
+    ? '1. PASTE the player JOIN code. 2. CREATE ANSWER. 3. COPY ANSWER and send it back.'
+    : '1. GET JOIN CODE and send it to the host. 2. PASTE their ANSWER. 3. CONNECT.');
+  const fit = () => {
+    const vv = globalThis.visualViewport;
+    const h = Math.max(120, Math.round(vv ? vv.height : innerHeight));
+    const top = Math.max(0, Math.round(vv ? vv.offsetTop : 0));
+    panel.style.setProperty('--sf-vvh', h + 'px');
+    panel.style.setProperty('--sf-vv-top', top + 'px');
   };
-  const helpFor = () => (role() === 'host'
-    ? 'Paste a JOIN code from a player. Send back the ANSWER code that appears.'
-    : 'Create your JOIN code and send it to the host. Paste their ANSWER here.');
-  window.__sfCodeUI = { show, panel, help, box };
-  panel.addEventListener('click', (e) => { if (e.target === panel) panel.classList.remove('on'); });
+  const labels = () => {
+    if (mode === 'host') {
+      copy.textContent = 'COPY ANSWER';
+      accept.textContent = 'CREATE ANSWER';
+    } else {
+      copy.textContent = box.value ? 'COPY CODE' : 'GET JOIN CODE';
+      accept.textContent = 'CONNECT';
+    }
+    paste.textContent = 'PASTE';
+  };
+  const setMode = (m) => { mode = m === 'host' ? 'host' : 'join'; panel.dataset.mode = mode; labels(); };
+  const open = (text, m) => {
+    setMode(m || panel.dataset.mode || role());
+    if (text) help.textContent = text;
+    else help.textContent = helpFor(mode);
+    panel.classList.add('on');
+    panel.setAttribute('aria-hidden', 'false');
+    fit();
+  };
+  const close = () => {
+    panel.classList.remove('on');
+    panel.setAttribute('aria-hidden', 'true');
+  };
+  const writeClip = async (quiet) => {
+    box.select?.();
+    try { await navigator.clipboard.writeText(box.value); }
+    catch (e) { if (!quiet) help.textContent = 'Copy blocked. The code is selected; press Ctrl/Cmd+C or long-press it.'; }
+  };
+  const readClip = async () => {
+    try { return (await navigator.clipboard.readText()).trim(); } catch (e) { return ''; }
+  };
+  window.__sfCodeUI = { show: open, close, panel, help, box, fit };
+
+  panel.addEventListener('click', (e) => {
+    if (e.target === panel || e.target.id === 'sf-p2p-backdrop') close();
+  });
   addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') panel.classList.remove('on');
+    if (e.key === 'Escape') close();
     if (e.key !== 'c' && e.key !== 'C') return;
     if (typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (document.pointerLockElement) return;   // playing, not a shortcut
-    show(helpFor(), role());
+    if (document.pointerLockElement) return;
+    open(helpFor(role()), role());
   });
+
+  copy.addEventListener('click', async () => {
+    const api = window.__sfCodeApi;
+    if (mode === 'join' && !box.value) {
+      if (!api) { help.textContent = 'Multiplayer is not available in this match.'; return; }
+      copy.disabled = true; accept.disabled = true;
+      help.textContent = 'Gathering your JOIN code...';
+      try {
+        const code = await api.offer();
+        if (typeof code === 'string' && code) {
+          box.value = code;
+          labels();
+          await writeClip(true);
+          help.textContent = 'JOIN code ready. Send it to the host, then PASTE their ANSWER and press CONNECT.';
+          box.select?.();
+        } else {
+          help.textContent = 'Could not create a JOIN code. Open a join match and try again.';
+        }
+      } catch (e) {
+        help.textContent = 'Could not create a JOIN code. Try again.';
+      } finally {
+        copy.disabled = false; accept.disabled = false;
+      }
+      return;
+    }
+    if (!box.value) { help.textContent = 'Create a JOIN code first, or paste the other player code.'; return; }
+    await writeClip();
+  });
+
+  paste.addEventListener('click', async () => {
+    const text = await readClip();
+    if (text) {
+      box.value = text;
+      labels();
+      help.textContent = 'Pasted. ' + (mode === 'host' ? 'Press CREATE ANSWER.' : 'Press CONNECT.');
+      box.select?.();
+      return;
+    }
+    box.focus();
+    box.select?.();
+    help.textContent = 'Clipboard is blocked. Long-press the code box and paste.';
+  });
+
   accept.addEventListener('click', async () => {
     const api = window.__sfCodeApi;
-    if (!api) return;
+    if (!api) { help.textContent = 'Multiplayer is not available in this match.'; return; }
     const text = box.value.trim();
-    if (!text) { help.textContent = 'Paste a JOIN or ANSWER code first.'; return; }
+    if (!text) { help.textContent = mode === 'host' ? 'PASTE the player JOIN code first.' : 'PASTE the host ANSWER code first.'; return; }
+    copy.disabled = true; accept.disabled = true;
+    help.textContent = 'Working...';
     let res;
     try { res = await api.accept(text); } catch (e) { res = false; }
     if (typeof res === 'string' && res) {
       box.value = res;
-      help.textContent = 'ANSWER code — send this back to the joining player.';
-      copy.textContent = 'COPY ANSWER CODE';
-      return;
-    }
-    if (res === true) {
+      setMode('host');
+      help.textContent = 'ANSWER code ready. COPY it and send it back to the joining player.';
+      await writeClip(true);
+      box.select?.();
+    } else if (res === true) {
       box.value = '';
       help.textContent = 'CONNECTED. The match is linked.';
-      copy.textContent = 'COPY CODE';
-      return;
+      labels();
+      setTimeout(close, 1400);
+    } else {
+      help.textContent = 'That code was invalid or expired. Make sure the whole SF1: code is pasted.';
     }
-    help.textContent = 'That code was invalid or has expired.';
+    copy.disabled = false; accept.disabled = false;
   });
-  copy.onclick = async () => {
-    if (panel.dataset.mode === 'join' && !box.value) {
-      const api = window.__sfCodeApi;
-      if (!api) return;
-      let code;
-      try { code = await api.offer(); } catch (e) { code = null; }
-      if (typeof code === 'string' && code) {
-        box.value = code;
-        help.textContent = 'JOIN code — send this to the host. Paste their ANSWER here and press PASTE CODE.';
-        copy.textContent = 'COPY JOIN CODE';
-        return;
+
+  if (openBtn) {
+    let autoJoin = false;
+    const sync = () => {
+      const dbg = globalThis.__sfPeerDbg?.();
+      const ready = !!(dbg && (dbg.role === 'host' || dbg.role === 'join'));
+      openBtn.hidden = !ready;
+      if (ready && !autoJoin && dbg.role === 'join') {
+        autoJoin = true;
+        if (!panel.classList.contains('on')) open(helpFor('join'), 'join');
       }
-      help.textContent = 'The joining player creates the JOIN code. Paste it here and send back the ANSWER.';
-      return;
-    }
-    try { navigator.clipboard?.writeText(box.value)?.catch?.(() => {}); } catch (e) {}
-    box.select?.();
-  };
+    };
+    sync();
+    let tries = 0;
+    const timer = setInterval(() => {
+      sync();
+      if (!openBtn.hidden || ++tries > 30) clearInterval(timer);
+    }, 300);
+    openBtn.addEventListener('click', () => open(helpFor(role()), role()));
+  }
+
+  if (globalThis.visualViewport) {
+    visualViewport.addEventListener('resize', fit);
+    visualViewport.addEventListener('scroll', fit);
+  }
+  addEventListener('resize', fit);
+  addEventListener('orientationchange', () => setTimeout(fit, 60));
+  fit();
 })();
 """
 
@@ -278,6 +499,52 @@ SHELL_CSS = """
   max-width: min(620px, 92vw); background: #15111c; color: #fff4dc;
   border: 3px solid #ff2a4d; box-shadow: 7px 7px 0 #000; padding: 14px 18px;
   font: 700 13px/1.5 ui-sans-serif, system-ui, sans-serif; cursor: pointer;
+}
+#sf-play { position: fixed; left: 0; right: 0; top: var(--sf-sheet-top, 0px);
+  height: var(--sf-sheet-h, 100dvh); z-index: 100; display: block; overflow-y: auto;
+  box-sizing: border-box; background: #16121c; color: #fff4dc;
+  padding: max(10px, env(safe-area-inset-top)) 12px max(10px, env(safe-area-inset-bottom));
+  font: 600 14px/1.35 ui-sans-serif, system-ui, sans-serif; }
+#sf-play[hidden] { display: none !important; }
+#sf-play .box { width: min(780px, 100%); height: 100%; min-height: 0; margin: 0 auto;
+  display: flex; flex-direction: column; gap: 8px; }
+#sf-play header { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: 0 0 auto; }
+#sf-play header b { font: 900 25px/1 Impact, "Arial Black", sans-serif; letter-spacing: 1px; color: #ff2a4d; -webkit-text-stroke: 1.5px #000; paint-order: stroke fill; }
+#sf-play header b span { color: #fff4dc; -webkit-text-stroke: 0; }
+#sf-play-back { min-height: 44px; padding: 0 14px; border: 3px solid #fff4dc; background: transparent; color: #fff4dc; font: 800 12px/1 ui-sans-serif, system-ui, sans-serif; cursor: pointer; touch-action: manipulation; }
+#sf-play .hint { margin: 0; font-size: 11px; letter-spacing: .08em; color: #c9c4d6; flex: 0 0 auto; }
+#sf-play .name { display: flex; align-items: center; gap: 8px; font: 800 11px/1 ui-sans-serif, system-ui, sans-serif; letter-spacing: .08em; color: #c9c4d6; flex: 0 0 auto; }
+#sf-play .name input { flex: 1 1 auto; min-width: 0; min-height: 40px; border: 2px solid #fff4dc; background: #0f0c15; color: #fff4dc; padding: 0 10px; font: 600 16px/1 ui-sans-serif, system-ui, sans-serif; box-sizing: border-box; }
+#sf-play #start-modes { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  display: grid !important; gap: 6px; grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  grid-auto-flow: row !important; grid-auto-rows: auto !important; align-content: start !important; }
+#sf-play #start-modes .mode-tile { position: relative !important; inset: auto !important;
+  grid-area: auto !important; width: auto !important; height: auto !important;
+  min-height: 62px; transform: none !important; }
+#sf-play #start-modes .mode-tile { min-height: 62px; display: flex; flex-direction: column; justify-content: center; gap: 3px; text-align: left; padding: 9px 12px; border: 2px solid #fff4dc; background: #211b2d; color: #fff4dc; cursor: pointer; touch-action: manipulation; box-sizing: border-box; }
+#sf-play #start-modes .mode-tile b { font: 900 15px/1.1 ui-sans-serif, system-ui, sans-serif; letter-spacing: .02em; }
+#sf-play #start-modes .mode-tile span { font-size: 11px; color: #c9c4d6; }
+#sf-play .join-row { flex: 0 0 auto; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 8px; align-items: center; }
+#sf-play .join-row label { font: 800 10px/1 ui-sans-serif, system-ui, sans-serif; letter-spacing: .08em; color: #c9c4d6; }
+#sf-play .join-row select { min-height: 38px; width: 100%; border: 2px solid #fff4dc; background: #0f0c15; color: #fff4dc; font: 600 16px/1 ui-sans-serif, system-ui, sans-serif; padding: 0 8px; box-sizing: border-box; }
+#sf-play-join { grid-column: 1 / -1; min-height: 60px; display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 8px 14px; border: 3px solid #15111c; background: #ffd23f; color: #15111c; text-align: left; cursor: pointer; touch-action: manipulation; box-shadow: 4px 4px 0 #000; }
+#sf-play-join b { font: 900 18px/1.1 ui-sans-serif, system-ui, sans-serif; }
+#sf-play-join span { font: 600 11px/1.3 ui-sans-serif, system-ui, sans-serif; }
+html.sf-sheet-open, html.sf-sheet-open body { overflow: hidden !important; background: #16121c; }
+html.sf-sheet-open #sf-home-root { display: none !important; }
+@media (max-width: 420px) {
+  #sf-play #start-modes { grid-template-columns: 1fr !important; }
+  #sf-play header b { font-size: 21px; }
+}
+@media (max-height: 430px) {
+  #sf-play { padding-top: max(6px, env(safe-area-inset-top)); padding-bottom: max(6px, env(safe-area-inset-bottom)); }
+  #sf-play .box { gap: 4px; }
+  #sf-play .hint { display: none; }
+  #sf-play .name input { min-height: 34px; }
+  #sf-play .join-row select { min-height: 32px; }
+  #sf-play-join { min-height: 50px; padding: 6px 12px; }
+  #sf-play-join b { font-size: 15px; }
+  #sf-play-back { min-height: 38px; }
 }
 """
 
@@ -556,6 +823,39 @@ def main() -> None:
     if '<span class="tld">.COM</span>' not in body_home:
         raise SystemExit("build-single: header wordmark not found")
     body_home = body_home.replace('<span class="tld">.COM</span>', '<span class="tld">.HTML</span>')
+    # The only two ways in are HOST (a mode below) and JOIN (a match that gets
+    # the long code panel). The old CREATE ROOM / QUICK JOIN / server browser and
+    # room-code input are hidden by SF_HOME_CSS; add the real JOIN action where
+    # the dead quick-join button was.
+    pick = '<p class="pick-label">PICK A MODE · YOU JOIN AT ONCE</p>'
+    if pick not in body_home:
+        pick = re.search(r'<p class="pick-label">[^<]*YOU JOIN AT ONCE</p>', body_home)
+        if not pick:
+            raise SystemExit("build-single: mode pick label not found")
+    else:
+        pick = re.search(re.escape(pick), body_home)
+    body_home = (
+        body_home[:pick.start()]
+        + '<p class="pick-label">PICK A MODE · YOU HOST A MATCH</p>'
+        + body_home[pick.end():]
+    )
+    quick = re.search(
+        r'<button class="choice quick last row-card" id="start-quick" type="button">.*?</button>',
+        body_home,
+        re.S,
+    )
+    if not quick:
+        raise SystemExit("build-single: quick-join button not found")
+    join_btn = (
+        '<button class="choice quick last row-card" id="sf-join-match" type="button">'
+        '<b>JOIN A MATCH <span aria-hidden="true">›</span></b>'
+        '<span>Pair with the host long JOIN/ANSWER code.</span>'
+        '</button>'
+    )
+    body_home = body_home[:quick.end()] + join_btn + body_home[quick.end():]
+    # The play sheet owns #start-modes now; the hidden site step keeps its old grid under a legacy id.
+    if 'id="start-modes"' in body_home:
+        body_home = body_home.replace('id="start-modes"', 'id="start-modes-legacy"', 1)
     body_game = rewrite_markup_srcs(game_body())
 
     nonce = secrets.token_urlsafe(12)
@@ -651,6 +951,7 @@ def main() -> None:
 <template id="sf-game-dom">{body_game}</template>
 <template id="sf-p2p-dom">{P2P_MARKUP}</template>
 <div id="sf-home-root">{body_home}</div>
+{PLAY_SHEET}
 <script type="text/plain" id="sf-game-src">{js_game}</script>
 <script type="text/plain" id="sf-p2p-src">{p2p}</script>
 <script type="text/plain" id="sf-net-off">{net_off}</script>

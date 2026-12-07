@@ -46,8 +46,8 @@ def main() -> int:
         for i in range(5):
             if i == 0:
                 page.fill("#gear-name", "tester")
-                page.click(".play-big")
-                page.wait_for_timeout(700)
+            page.click(".play-big")
+            page.wait_for_timeout(500)
             page.click("#start-modes .mode-tile")
             page.wait_for_timeout(800)
             game = [f for f in page.frames if "embed=1" in f.url]

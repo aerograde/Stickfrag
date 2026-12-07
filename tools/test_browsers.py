@@ -162,6 +162,8 @@ def http_single(p) -> None:
         check("HOME removes the match frame", iframes == 0)
         check("HOME restores the menu", back["play"])
 
+        page.click(".play-big")
+        page.wait_for_timeout(350)
         page.click("#start-modes .mode-tile")
         second = game_in(page)
         check("second match starts", second is not None)
@@ -169,20 +171,25 @@ def http_single(p) -> None:
             second.wait_for_function("() => !!globalThis.__sfGame?.ready", timeout=120_000)
             check("second match is live", second.evaluate("() => globalThis.__sfGame.match?.mode") == "tdm")
             home(page, second, errors)
-        # Live room links predate the shell and use ?code=. It must survive as
-        # the peer layer's room; the short code is a local label now.
-        page.goto(
-            SINGLE_FILE + "?peer=host&code=CODE123&mode=ffa",
-            wait_until="load",
-            timeout=120_000,
-        )
-        legacy = game_in(page)
-        check("legacy code link starts", legacy is not None)
-        if legacy is not None:
-            legacy.wait_for_function("() => !!globalThis.__sfGame?.ready", timeout=120_000)
-            params = legacy.evaluate("() => globalThis.__SF_BOOT_PARAMS || {}")
-            check("legacy code becomes room", params.get("room") == "CODE123", json.dumps(params))
-            home(page, legacy, errors)
+        # The only join path is the long-code panel. Starting it from the sheet
+        # must produce a client whose panel is available.
+        page.click(".play-big")
+        page.wait_for_timeout(350)
+        page.click("#sf-play-join")
+        page.wait_for_timeout(2500)
+        join_frame = game_in(page)
+        check("long-code join starts", join_frame is not None)
+        if join_frame is not None:
+            try:
+                join_frame.wait_for_function(
+                    "() => !!(globalThis.__sfCodeApi && document.getElementById('sf-p2p'))",
+                    timeout=30_000,
+                )
+                has_panel = True
+            except Exception:
+                has_panel = False
+            check("join match has pairing panel", has_panel)
+            home(page, join_frame, errors)
         check("no page errors", not errors, "; ".join(errors[:3]))
         check("no external requests", not external, "; ".join(external[:3]))
         ctx.close()
@@ -234,6 +241,8 @@ def file_single(p) -> None:
         iframes, back = home(page, match, errors)
         check("HOME removes the blob frame", iframes == 0)
         check("HOME restores the disk menu", back["play"])
+        page.click(".play-big")
+        page.wait_for_timeout(350)
         page.click("#start-modes .mode-tile")
         second = game_in(page)
         check("second disk match starts", second is not None)
@@ -257,6 +266,18 @@ def svg_file(p) -> None:
             lambda m: errors.append("console: " + m.text[:160]) if m.type == "error" else None,
         )
         page.goto(SVG_FILE, wait_until="load", timeout=180_000)
+        # file:// cannot fetch its sibling: the launcher asks for the game once.
+        page.wait_for_timeout(1000)
+        page.evaluate(
+            """(text) => {
+              const el = document.getElementById('sf-file');
+              const dt = new DataTransfer();
+              dt.items.add(new File([text], 'stickfrag.html', {type: 'text/html'}));
+              el.files = dt.files;
+              el.dispatchEvent(new Event('change', {bubbles: true}));
+            }""",
+            (SITE / "stickfrag.html").read_text(encoding="utf-8"),
+        )
         game = None
         for _ in range(120):
             for candidate in [f for f in page.frames if f is not page.main_frame]:

@@ -10,6 +10,7 @@ from playwright.sync_api import sync_playwright
 SVG = (
     Path(__file__).resolve().parent.parent / "stickfrag.com" / "stickfrag.svg"
 ).as_uri() + "?name=tester"
+SINGLE = Path(__file__).resolve().parent.parent / "stickfrag.com" / "stickfrag.html"
 SHOT = Path("/tmp/sf-svg")
 
 
@@ -22,6 +23,20 @@ def main() -> int:
         pg = ctx.new_page()
         pg.on("pageerror", lambda e: errors.append(str(e)[:220]))
         pg.goto(SVG, wait_until="load", timeout=120_000)
+
+        # file:// cannot fetch its sibling, so the launcher asks for the game
+        # once. Deliver it the way the picker does; it is stored and launches.
+        pg.wait_for_timeout(1000)
+        pg.evaluate(
+            """(text) => {
+              const el = document.getElementById('sf-file');
+              const dt = new DataTransfer();
+              dt.items.add(new File([text], 'stickfrag.html', {type: 'text/html'}));
+              el.files = dt.files;
+              el.dispatchEvent(new Event('change', {bubbles: true}));
+            }""",
+            SINGLE.read_text(encoding="utf-8"),
+        )
 
         pg.wait_for_timeout(6000)
         pg.screenshot(path=str(SHOT / "1-menu.png"))

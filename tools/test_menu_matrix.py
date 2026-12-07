@@ -3,7 +3,8 @@
 
 The full gameplay matrix needs a GPU. This covers the parts that must work on a
 headless Linux box as well: the single file's menu from http and disk, the SVG
-launcher's IndexedDB write, and the SVG payload menu from disk. Run it under
+launcher fetching/storing the single file over http, and the file:// launcher
+after it is handed the game once. Run it under
 STICKFRAG_HEADLESS=1 in CI or the Playwright image.
 """
 
@@ -140,7 +141,7 @@ def run_browser(p) -> None:
         "() => (document.getElementById('sf-source')?.textContent || '').length"
     )
     store = read_store(svg)
-    check(f"{BROWSERS_INDEX}: svg payload present", source > 1_000_000, str(source))
+    check(f"{BROWSERS_INDEX}: svg payload not embedded", source == 0, str(source))
     if BROWSERS_INDEX == "webkit" and not store.get("ok"):
         print("  info  WebKit headless has no IndexedDB here; exercising the direct-write fallback")
     else:
@@ -174,7 +175,20 @@ def run_browser(p) -> None:
     svg_file = ctx.new_page()
     svg_file.on("pageerror", lambda e: errors.append("svg file pageerror: " + str(e)[:180]))
     svg_file.goto(SVG_FILE, wait_until="load", timeout=180_000)
-    menu = payload_menu(svg_file, 30)
+    # file:// cannot fetch its sibling: the launcher asks for the game once.
+    # Deliver it the way the picker does, then it is stored and auto-launches.
+    svg_file.wait_for_timeout(1000)
+    svg_file.evaluate(
+        """(text) => {
+          const el = document.getElementById('sf-file');
+          const dt = new DataTransfer();
+          dt.items.add(new File([text], 'stickfrag.html', {type: 'text/html'}));
+          el.files = dt.files;
+          el.dispatchEvent(new Event('change', {bubbles: true}));
+        }""",
+        (SITE / "stickfrag.html").read_text(encoding="utf-8"),
+    )
+    menu = payload_menu(svg_file, 60)
     fallback_menu = False
     if menu is None:
         state = svg_file.evaluate(

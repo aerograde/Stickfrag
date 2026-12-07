@@ -778,23 +778,6 @@
       const params = new URLSearchParams(at >= 0 ? url.slice(at + 1) : '');
       if (!params.get('map')) params.set('map', 'yard');
       if (!params.get('peer')) params.set('peer', 'host');
-      // Remember the host's room so the page's own server browser can list it.
-      if (params.get('peer') === 'host') {
-        try {
-          const code = params.get('room') || 'LOCAL1';
-          const key = 'sf:rooms';
-          const list = JSON.parse(localStorage.getItem(key) || '[]').filter(
-            (r) => r.code !== code
-          );
-          list.unshift({
-            code,
-            mode: params.get('mode') || 'ffa',
-            map: params.get('map') || 'yard',
-            players: 1,
-          });
-          localStorage.setItem(key, JSON.stringify(list.slice(0, 8)));
-        } catch {}
-      }
       go(params);
     } catch (err) {
       console.error('menu launch failed, navigating instead', err);
@@ -804,59 +787,123 @@
 
   globalThis.__sfInvite = (code, map, game) => {
     const p = new URLSearchParams({ peer: 'join' });
-    if (code) p.set('room', code);
     if (map) p.set('map', map);
     if (game) p.set('mode', game);
     return inviteBase() + '?' + p.toString();
   };
 
-  // The old matchmaker is gone. A short code only starts a join match locally;
-  // the actual pairing is the long JOIN/ANSWER panel inside the match.
-  const codeFrom = (form) => {
-    const field = (form && form.querySelector('input')) || document.getElementById('code-input');
-    const raw = ((field && field.value) || '').trim().toUpperCase();
-    const m = /[?&]room=([A-Z0-9]{6})/i.exec(raw);
-    const value = (m ? m[1] : raw).replace(/[^A-Z0-9]/g, '');
-    return /^[A-Z0-9]{6}$/.test(value) ? value : null;
-  };
 
+  // The mode tiles are HOST matches. This is the only JOIN entry: start a join
+  // match and let the in-game panel create the long JOIN code.
   document.addEventListener(
-    'submit',
+    'click',
     (event) => {
-      const form = event.target instanceof Element ? event.target : null;
-      if (!form || !form.matches('#code-join')) return;
-      const code = codeFrom(form);
-      if (!code) return; // invalid code: let the page show its own message
+      const btn = event.target instanceof Element ? event.target.closest('#sf-join-match') : null;
+      if (!btn) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      go(Object.assign(Object.fromEntries(new URLSearchParams(location.search)), {
-        peer: 'join',
-        room: code,
-      }));
+      const field = document.getElementById('gear-name');
+      const name = field && typeof field.value === 'string' ? field.value.trim() : '';
+      const params = new URLSearchParams({ peer: 'join', mode: 'ffa', map: 'yard' });
+      if (name) params.set('name', name);
+      globalThis.__sfGo(location.pathname + '?' + params.toString());
     },
     true
   );
 
-  // Training is a normal host match with bots in it, so it needs nothing new on
-  // the simulation side. The live site has no such tile (its bots live on the
-  // server and fill real rooms), so it is added here, next to QUICK JOIN.
+  // The single-file play sheet. The site's own picker lives inside a transformed
+  // card, so a fixed overlay there was laid out against that card and its lower
+  // buttons fell outside the viewport. This sheet is a direct child of the body:
+  // the mode list scrolls, JOIN and BACK stay visible, and the home is taken out
+  // of layout while it is open.
   (() => {
+    const sheet = document.getElementById('sf-play');
+    if (!sheet) return;
+    const homeRoot = document.getElementById('sf-home-root');
+    const nameField = document.getElementById('sf-play-name');
+    const gearName = document.getElementById('gear-name');
     const modes = document.getElementById('start-modes');
-    if (!modes) return;
-    const tile = document.createElement('button');
-    tile.type = 'button';
-    tile.id = 'start-training';
-    tile.className = 'choice mode-tile';
-    tile.setAttribute('aria-label', 'Training: a free-for-all against bots');
-    tile.innerHTML =
-      '<span class="tile-name">TRAINING</span><span class="tile-join">4 BOTS \u203A</span>';
-    tile.addEventListener('click', () => {
-      globalThis.__sfGo(location.pathname + '?peer=host&mode=ffa&bots=4&map=yard');
-    });
-    modes.appendChild(tile);
-    // The site's grid is sized for five rows; give it the sixth.
-    modes.style.gridTemplateRows = 'repeat(6, 1fr)';
-    modes.style.height = 'calc(6 * var(--tile-row) + 5 * var(--tile-gap))';
+    const join = document.getElementById('sf-play-join');
+    const back = document.getElementById('sf-play-back');
+    const fit = () => {
+      const vv = globalThis.visualViewport;
+      const h = Math.max(180, Math.round(vv ? vv.height : innerHeight));
+      const top = Math.max(0, Math.round(vv ? vv.offsetTop : 0));
+      sheet.style.setProperty('--sf-sheet-h', h + 'px');
+      sheet.style.setProperty('--sf-sheet-top', top + 'px');
+    };
+    const open = () => {
+      if (nameField && !nameField.value) nameField.value = (gearName && gearName.value) || '';
+      fit();
+      sheet.hidden = false;
+      document.documentElement.classList.add('sf-sheet-open');
+      if (homeRoot) homeRoot.inert = true;
+    };
+    const close = () => {
+      sheet.hidden = true;
+      document.documentElement.classList.remove('sf-sheet-open');
+      if (homeRoot) homeRoot.inert = false;
+    };
+    const name = () => ((nameField && nameField.value) || (gearName && gearName.value) || '').trim();
+    const start = (params) => {
+      const n = name();
+      if (n) params.set('name', n);
+      close();
+      globalThis.__sfGo(location.pathname + '?' + params.toString());
+    };
+    const trigger = (e) => {
+      const t = e.target instanceof Element ? e.target : null;
+      const el = t && t.closest('.play-big, .js-play');
+      if (!el || !el.closest('#sf-home-root') || !sheet.hidden) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      open();
+    };
+    document.addEventListener('click', trigger, true);
+    if (nameField && gearName) {
+      nameField.addEventListener('input', () => { gearName.value = nameField.value; });
+    }
+    if (modes) {
+      // The site's own picker is disabled by CSS, but its builder still appends
+      // five tiles to whichever #start-modes exists. Remove those duplicates;
+      // the sheet's own six modes are the only ones shown.
+      const strip = () => {
+        for (const b of modes.querySelectorAll('.mode-tile.choice, .mode-tile.row-card')) b.remove();
+      };
+      strip();
+      if (typeof MutationObserver === 'function') {
+        new MutationObserver(strip).observe(modes, { childList: true });
+      }
+      modes.addEventListener('click', (e) => {
+        const b = e.target instanceof Element ? e.target.closest('button[data-mode]') : null;
+        if (!b) return;
+        const params = new URLSearchParams({
+          peer: 'host',
+          mode: b.dataset.mode || 'ffa',
+          map: b.dataset.map || 'yard',
+        });
+        if (b.dataset.bots && b.dataset.bots !== '0') params.set('bots', b.dataset.bots);
+        start(params);
+      });
+    }
+    if (join) {
+      join.addEventListener('click', () => {
+        const pick = document.getElementById('sf-play-join-mode');
+        start(new URLSearchParams({
+          peer: 'join',
+          mode: (pick && pick.value) || 'ffa',
+          map: 'yard',
+        }));
+      });
+    }
+    if (back) back.addEventListener('click', close);
+    if (globalThis.visualViewport) {
+      visualViewport.addEventListener('resize', fit);
+      visualViewport.addEventListener('scroll', fit);
+    }
+    addEventListener('resize', fit);
+    addEventListener('orientationchange', () => setTimeout(fit, 60));
+    fit();
   })();
 
   // A URL that names a mode is a match that was already chosen; ?peer is an

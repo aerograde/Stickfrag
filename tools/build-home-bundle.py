@@ -185,15 +185,10 @@ FIXED_BASE = [
 LOCAL_SERVERS = (
     "async function DM(e){let t=await fetch(`${$m()}/servers?mode=${e}`,{cache:\"no-store\"});"
     "if(!t.ok)throw new Error(`server list: HTTP ${t.status}`);return await t.json()}",
-    "async function DM(e){"
-    "var R=(()=>{try{return JSON.parse(localStorage.getItem('sf:rooms')||'[]')}catch(_){return []}})();"
-    "if(!R.length)return{rows:[]};"
-    "return{rows:R.filter(r=>r.mode===e).map(r=>({"
-    "name:'Room '+r.code,map:r.map==='any'?'yard':(r.map||'yard'),"
-    "secondsLeft:1200,humans:r.players||1,max:r.max||16,bots:0,slot:r.code,"
-    "names:[]"
-    "}))}"
-    "}",
+    # There is no matchmaker and no local room list any more. The server screen
+    # is hidden; returning no rows also keeps the mode tiles from selecting a
+    # stale room from an older build.
+    "async function DM(e){return{rows:[]}}",
 )
 
 INVITE_SITE = [

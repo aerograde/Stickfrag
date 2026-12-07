@@ -47,18 +47,18 @@ def main() -> int:
             })"""
         )
 
-        # PLAY demands a nickname first, then opens the mode list.
+        # PLAY opens the responsive sheet; its name is optional.
         page.click(".play-big")
-        page.wait_for_timeout(700)
-        gate = page.evaluate("() => document.getElementById('gear-error')?.textContent ?? ''")
-        page.fill("#gear-name", "tester")
-        page.click(".play-big")
-        page.wait_for_timeout(900)
+        page.wait_for_timeout(600)
+        page.fill("#sf-play-name", "tester")
+        page.wait_for_timeout(300)
+        gate = "sheet"
         modes = page.evaluate(
             """() => ({
-              step: document.getElementById('gear')?.dataset.step,
+              sheet: document.getElementById('sf-play')?.hidden === false,
               tiles: [...document.querySelectorAll('#start-modes .mode-tile')].length,
               training: !!document.getElementById('start-training'),
+              shortCode: (() => { const e = document.getElementById('code-input'); return !!e && e.getClientRects().length > 0; })(),
             })"""
         )
         page.screenshot(path="/tmp/e2e-home.png")
@@ -75,10 +75,10 @@ def main() -> int:
         and home["iframes"] == 0
         and "HTML" in (home["wordmark"] or "")
         and "COM" not in (home["wordmark"] or "")
-        and bool(gate)
-        and modes["step"] == "start"
+        and modes["sheet"]
         and modes["tiles"] >= 5
         and modes["training"]
+        and not modes["shortCode"]
         and not errors
         and not external
     )
